@@ -3,7 +3,26 @@
 const Invitation =
   require("../models/Invitation");
 
+const User =
+  require("../models/User");
+
+const {
+  requireAuth,
+  requireKind,
+  sameId,
+} = require("../middleware/auth");
+
 const router = express.Router();
+
+const organisationOnly = [
+  requireAuth,
+  requireKind("organisation"),
+];
+
+const userOnly = [
+  requireAuth,
+  requireKind("user"),
+];
 
 const VALID_STATUSES = [
   "pending",
@@ -32,6 +51,53 @@ function isValidEmail(email) {
   );
 }
 
+// Email of the signed-in user, from the database
+// (never trusted from the request body).
+async function authUserEmail(req) {
+  if (
+    !req.auth ||
+    req.auth.kind !== "user"
+  ) {
+    return null;
+  }
+
+  const user =
+    await User.findById(req.auth.id)
+      .select("email")
+      .lean();
+
+  return user
+    ? cleanEmail(user.email)
+    : null;
+}
+
+// Organisations see their own invitations; users see the
+// invitations sent to their own email address.
+async function canSeeInvitation(
+  req,
+  invitation
+) {
+  if (req.auth.kind === "organisation") {
+    // TODO(ownership): invitations created without an
+    // organisationId (organisationId: null) have no owner
+    // in the schema, so no organisation can see or cancel
+    // them. Decide whether to backfill or delete them.
+    return sameId(
+      invitation.organisationId,
+      req.auth.id
+    );
+  }
+
+  const email =
+    await authUserEmail(req);
+
+  return Boolean(
+    email &&
+      cleanEmail(invitation.email) ===
+        email
+  );
+}
+
 
 // ==========================================================
 // GET INVITATIONS
@@ -46,9 +112,12 @@ function isValidEmail(email) {
 // /api/invitations?email=user@test.com&status=pending
 //
 // /api/invitations?organisationId=123&status=pending
+//
+// Organisations only get their own invitations.
+// Users only get invitations sent to their own email.
 // ==========================================================
 
-router.get("/", async (req, res) => {
+router.get("/", requireAuth, async (req, res) => {
   try {
     const organisationId =
       cleanOrganisationId(
@@ -97,6 +166,43 @@ router.get("/", async (req, res) => {
       filter.email = email;
     }
 
+    if (req.auth.kind === "organisation") {
+      if (
+        organisationId &&
+        !sameId(organisationId, req.auth.id)
+      ) {
+        return res.status(403).json({
+          message:
+            "You can only view your own organisation's invitations",
+        });
+      }
+
+      filter.organisationId =
+        req.auth.id;
+    } else {
+      const ownEmail =
+        await authUserEmail(req);
+
+      if (!ownEmail) {
+        return res.status(401).json({
+          message:
+            "Account not found",
+        });
+      }
+
+      if (
+        email &&
+        email !== ownEmail
+      ) {
+        return res.status(403).json({
+          message:
+            "You can only view your own invitations",
+        });
+      }
+
+      filter.email = ownEmail;
+    }
+
     const invitations =
       await Invitation.find(filter)
         .sort({
@@ -124,7 +230,7 @@ router.get("/", async (req, res) => {
 // GET /api/invitations/:id
 // ==========================================================
 
-router.get("/:id", async (req, res) => {
+router.get("/:id", requireAuth, async (req, res) => {
   try {
     const invitation =
       await Invitation.findById(
@@ -135,6 +241,18 @@ router.get("/:id", async (req, res) => {
       return res.status(404).json({
         message:
           "Invitation not found",
+      });
+    }
+
+    if (
+      !(await canSeeInvitation(
+        req,
+        invitation
+      ))
+    ) {
+      return res.status(403).json({
+        message:
+          "You cannot view this invitation",
       });
     }
 
@@ -156,14 +274,33 @@ router.get("/:id", async (req, res) => {
 // ==========================================================
 // CREATE INVITATION
 // POST /api/invitations
+//
+// Organisation only. organisationId comes from the token;
+// if the body sends one it must match.
 // ==========================================================
 
-router.post("/", async (req, res) => {
+router.post("/", organisationOnly, async (req, res) => {
   try {
-    const organisationId =
+    const requestedOrganisationId =
       cleanOrganisationId(
         req.body.organisationId
       );
+
+    if (
+      requestedOrganisationId &&
+      !sameId(
+        requestedOrganisationId,
+        req.auth.id
+      )
+    ) {
+      return res.status(403).json({
+        message:
+          "You can only invite people to your own organisation",
+      });
+    }
+
+    const organisationId =
+      req.auth.id;
 
     const email =
       cleanEmail(req.body.email);
@@ -203,15 +340,8 @@ router.post("/", async (req, res) => {
     const duplicateFilter = {
       email,
       status: "pending",
+      organisationId,
     };
-
-    if (organisationId) {
-      duplicateFilter.organisationId =
-        organisationId;
-    } else {
-      duplicateFilter.organisationId =
-        null;
-    }
 
     const existing =
       await Invitation.findOne(
@@ -257,33 +387,25 @@ router.post("/", async (req, res) => {
 // ACCEPT INVITATION
 // PATCH /api/invitations/:id/accept
 //
-// Temporary MVP body:
-//
-// {
-//   "email": "user@test.com",
-//   "userId": "optional-user-id"
-// }
-//
-// Later, email/userId should come directly from the
-// authenticated JWT user instead of request body.
+// Signed-in user only. Email and userId come from the
+// token, not the request body (any body values are ignored).
 // ==========================================================
 
 router.patch(
   "/:id/accept",
+  userOnly,
   async (req, res) => {
     try {
       const email =
-        cleanEmail(req.body.email);
+        await authUserEmail(req);
 
       const userId =
-        req.body.userId
-          ? String(req.body.userId).trim()
-          : null;
+        req.auth.id;
 
       if (!email) {
-        return res.status(400).json({
+        return res.status(401).json({
           message:
-            "User email is required",
+            "Account not found",
         });
       }
 
@@ -360,22 +482,21 @@ router.patch(
 // DECLINE INVITATION
 // PATCH /api/invitations/:id/decline
 //
-// {
-//   "email": "user@test.com"
-// }
+// Signed-in user only; email comes from the token.
 // ==========================================================
 
 router.patch(
   "/:id/decline",
+  userOnly,
   async (req, res) => {
     try {
       const email =
-        cleanEmail(req.body.email);
+        await authUserEmail(req);
 
       if (!email) {
-        return res.status(400).json({
+        return res.status(401).json({
           message:
-            "User email is required",
+            "Account not found",
         });
       }
 
@@ -451,10 +572,13 @@ router.patch(
 // ==========================================================
 // CANCEL INVITATION
 // PATCH /api/invitations/:id/cancel
+//
+// Only the organisation that sent the invitation.
 // ==========================================================
 
 router.patch(
   "/:id/cancel",
+  organisationOnly,
   async (req, res) => {
     try {
       const invitation =
@@ -466,6 +590,18 @@ router.patch(
         return res.status(404).json({
           message:
             "Invitation not found",
+        });
+      }
+
+      if (
+        !(await canSeeInvitation(
+          req,
+          invitation
+        ))
+      ) {
+        return res.status(403).json({
+          message:
+            "This invitation belongs to another organisation",
         });
       }
 
