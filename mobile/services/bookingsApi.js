@@ -1,15 +1,23 @@
-﻿const API_BASE_URL =
+﻿import {
+  authHeaders,
+  handleUnauthorizedResponse,
+} from "./authToken";
+
+const API_BASE_URL =
   process.env.EXPO_PUBLIC_API_URL ||
   "https://joinziie-api.onrender.com";
 
 async function request(path, options = {}) {
   const response = await fetch(`${API_BASE_URL}${path}`, {
+    ...options,
     headers: {
       "Content-Type": "application/json",
+      ...authHeaders(),
       ...(options.headers || {}),
     },
-    ...options,
   });
+
+  handleUnauthorizedResponse(response);
 
   const text = await response.text();
 
