@@ -4,23 +4,57 @@ const mongoose = require("mongoose");
 const Booking = require("../models/Booking");
 const Session = require("../models/Session");
 const User = require("../models/User");
+const {
+  requireAuth,
+  requireKind,
+  sameId,
+} = require("../middleware/auth");
 
 const router = express.Router();
 
+const organisationOnly = [requireAuth, requireKind("organisation")];
+const userOnly = [requireAuth, requireKind("user")];
+
 const validId = (id) => mongoose.Types.ObjectId.isValid(id);
+
+// Organisation that owns a booking's session, or null.
+async function sessionOwnerId(sessionId) {
+  const session = await Session.findById(sessionId)
+    .select("organisationId")
+    .lean();
+
+  return session ? session.organisationId : null;
+}
 
 // ============================================================
 // GET ALL BOOKINGS FOR ONE SESSION
 // GET /api/bookings/session/:sessionId
+// Owning organisation only.
 // ============================================================
 
-router.get("/session/:sessionId", async (req, res) => {
+router.get("/session/:sessionId", organisationOnly, async (req, res) => {
   try {
     const { sessionId } = req.params;
 
     if (!validId(sessionId)) {
       return res.status(400).json({
         message: "Invalid session ID",
+      });
+    }
+
+    const session = await Session.findById(sessionId)
+      .select("organisationId")
+      .lean();
+
+    if (!session) {
+      return res.status(404).json({
+        message: "Session not found",
+      });
+    }
+
+    if (!sameId(session.organisationId, req.auth.id)) {
+      return res.status(403).json({
+        message: "This session belongs to another organisation",
       });
     }
 
@@ -50,6 +84,7 @@ router.get("/session/:sessionId", async (req, res) => {
 // ============================================================
 // GET BOOKING COUNT FOR SESSION
 // GET /api/bookings/session/:sessionId/count
+// Public: numbers only, no personal data.
 // ============================================================
 
 router.get("/session/:sessionId/count", async (req, res) => {
@@ -100,15 +135,22 @@ router.get("/session/:sessionId/count", async (req, res) => {
 // ============================================================
 // GET BOOKINGS FOR USER
 // GET /api/bookings/user/:userId
+// The signed-in user's own bookings only.
 // ============================================================
 
-router.get("/user/:userId", async (req, res) => {
+router.get("/user/:userId", userOnly, async (req, res) => {
   try {
     const { userId } = req.params;
 
     if (!validId(userId)) {
       return res.status(400).json({
         message: "Invalid user ID",
+      });
+    }
+
+    if (!sameId(userId, req.auth.id)) {
+      return res.status(403).json({
+        message: "You can only view your own bookings",
       });
     }
 
@@ -135,15 +177,24 @@ router.get("/user/:userId", async (req, res) => {
 // ============================================================
 // CREATE BOOKING
 // POST /api/bookings
+// Signed-in user books for themselves. userId in the body is
+// optional and must match the token.
 // ============================================================
 
-router.post("/", async (req, res) => {
+router.post("/", userOnly, async (req, res) => {
   try {
-    const { sessionId, userId } = req.body;
+    const { sessionId } = req.body || {};
+    const userId = req.body?.userId || req.auth.id;
 
-    if (!sessionId || !userId) {
+    if (!sessionId) {
       return res.status(400).json({
-        message: "sessionId and userId are required",
+        message: "sessionId is required",
+      });
+    }
+
+    if (!sameId(userId, req.auth.id)) {
+      return res.status(403).json({
+        message: "You can only book for your own account",
       });
     }
 
@@ -242,9 +293,11 @@ router.post("/", async (req, res) => {
 // ============================================================
 // UPDATE ATTENDANCE
 // PATCH /api/bookings/:bookingId/status
+// The organisation that owns the session can set any status.
+// The user who made the booking can only cancel it.
 // ============================================================
 
-router.patch("/:bookingId/status", async (req, res) => {
+router.patch("/:bookingId/status", requireAuth, async (req, res) => {
   try {
     const { bookingId } = req.params;
     const { status } = req.body;
@@ -265,6 +318,36 @@ router.patch("/:bookingId/status", async (req, res) => {
     if (!allowed.includes(status)) {
       return res.status(400).json({
         message: "Invalid booking status",
+      });
+    }
+
+    const existing = await Booking.findById(bookingId)
+      .select("sessionId userId")
+      .lean();
+
+    if (!existing) {
+      return res.status(404).json({
+        message: "Booking not found",
+      });
+    }
+
+    const isSessionOwner =
+      req.auth.kind === "organisation" &&
+      sameId(
+        await sessionOwnerId(existing.sessionId),
+        req.auth.id
+      );
+
+    const isBookingOwner =
+      req.auth.kind === "user" &&
+      sameId(existing.userId, req.auth.id);
+
+    if (
+      !isSessionOwner &&
+      !(isBookingOwner && status === "cancelled")
+    ) {
+      return res.status(403).json({
+        message: "You cannot change this booking",
       });
     }
 
@@ -301,15 +384,41 @@ router.patch("/:bookingId/status", async (req, res) => {
 // ============================================================
 // DELETE TEST BOOKING
 // DELETE /api/bookings/:bookingId
+// The user who made the booking, or the organisation that owns
+// the session.
 // ============================================================
 
-router.delete("/:bookingId", async (req, res) => {
+router.delete("/:bookingId", requireAuth, async (req, res) => {
   try {
     const { bookingId } = req.params;
 
     if (!validId(bookingId)) {
       return res.status(400).json({
         message: "Invalid booking ID",
+      });
+    }
+
+    const existing = await Booking.findById(bookingId)
+      .select("sessionId userId")
+      .lean();
+
+    if (!existing) {
+      return res.status(404).json({
+        message: "Booking not found",
+      });
+    }
+
+    const allowedToDelete =
+      req.auth.kind === "user"
+        ? sameId(existing.userId, req.auth.id)
+        : sameId(
+            await sessionOwnerId(existing.sessionId),
+            req.auth.id
+          );
+
+    if (!allowedToDelete) {
+      return res.status(403).json({
+        message: "You cannot delete this booking",
       });
     }
 
