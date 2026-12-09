@@ -1,5 +1,7 @@
 const mongoose = require("mongoose");
 
+const { passwordPlugin } = require("../utils/password");
+
 const userSchema = new mongoose.Schema(
   {
     accountType: {
@@ -16,7 +18,8 @@ const userSchema = new mongoose.Schema(
 
     password: {
       type: String,
-      required: true
+      required: true,
+      select: false
     },
 
     fullName: {
@@ -59,5 +62,7 @@ const userSchema = new mongoose.Schema(
     timestamps: true
   }
 );
+
+userSchema.plugin(passwordPlugin);
 
 module.exports = mongoose.model("User", userSchema);
