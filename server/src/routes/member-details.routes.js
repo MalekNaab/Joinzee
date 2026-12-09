@@ -3,6 +3,10 @@ const mongoose = require("mongoose");
 
 const Booking = require("../models/Booking");
 const Session = require("../models/Session");
+const {
+  requireAuth,
+  sameId,
+} = require("../middleware/auth");
 
 const router = express.Router();
 
@@ -14,14 +18,44 @@ const router = express.Router();
  - attendance totals
  - recent bookings
  - related session information
+
+ Access:
+ - a user can see their own details
+ - an organisation only sees bookings for its own sessions
 */
-router.get("/:userId", async (req, res) => {
+router.get("/:userId", requireAuth, async (req, res) => {
   try {
     const { userId } = req.params;
 
-    const bookings = await Booking.find({
+    if (!mongoose.Types.ObjectId.isValid(userId)) {
+      return res.status(400).json({
+        message: "Invalid user ID",
+      });
+    }
+
+    const filter = {
       userId: String(userId),
-    }).lean();
+    };
+
+    if (req.auth.kind === "user") {
+      if (!sameId(userId, req.auth.id)) {
+        return res.status(403).json({
+          message: "You can only view your own details",
+        });
+      }
+    } else {
+      const ownSessions = await Session.find({
+        organisationId: req.auth.id,
+      })
+        .select("_id")
+        .lean();
+
+      filter.sessionId = {
+        $in: ownSessions.map((session) => session._id),
+      };
+    }
+
+    const bookings = await Booking.find(filter).lean();
 
     const sessionIds = bookings
       .map((booking) => booking.sessionId)

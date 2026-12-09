@@ -1,13 +1,21 @@
-﻿const API_BASE_URL = "https://joinziie-api.onrender.com";
+﻿import {
+  authHeaders,
+  handleUnauthorizedResponse,
+} from "./authToken";
+
+const API_BASE_URL = "https://joinziie-api.onrender.com";
 
 async function apiRequest(path, options = {}) {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
     headers: {
       "Content-Type": "application/json",
+      ...authHeaders(),
       ...(options.headers || {}),
     },
   });
+
+  handleUnauthorizedResponse(response);
 
   let data = null;
 
@@ -267,6 +275,41 @@ export async function loginOrganisation(
 
           password,
         }),
+      }
+    );
+
+  return normaliseAccount(
+    organisation
+  );
+}
+
+
+export async function registerClient(
+  details
+) {
+  const account =
+    await apiRequest(
+      "/api/auth/register/user",
+      {
+        method: "POST",
+        body: JSON.stringify(details),
+      }
+    );
+
+  return normaliseAccount(
+    account
+  );
+}
+
+export async function registerOrganisation(
+  details
+) {
+  const organisation =
+    await apiRequest(
+      "/api/auth/register/organisation",
+      {
+        method: "POST",
+        body: JSON.stringify(details),
       }
     );
 

@@ -16,6 +16,11 @@ import {
 
 import { Ionicons } from "@expo/vector-icons";
 
+import {
+  authHeaders,
+  handleUnauthorizedResponse,
+} from "../../../../services/authToken";
+
 const API_URL = "https://joinziie-api.onrender.com";
 
 const COLORS = {
@@ -115,8 +120,13 @@ export default function MemberDetailsScreen() {
       setError("");
 
       const response = await fetch(
-        `${API_URL}/api/member-details/${encodeURIComponent(id)}`
+        `${API_URL}/api/member-details/${encodeURIComponent(id)}`,
+        {
+          headers: authHeaders(),
+        }
       );
+
+      handleUnauthorizedResponse(response);
 
       if (!response.ok) {
         throw new Error(

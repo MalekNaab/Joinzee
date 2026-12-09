@@ -6,6 +6,7 @@ const User = require("./models/User");
 const Organisation = require("./models/Organisation");
 const Session = require("./models/Session");
 const Booking = require("./models/Booking");
+const { hashPassword } = require("./utils/password");
 
 async function seedDatabase() {
   try {
@@ -16,6 +17,9 @@ async function seedDatabase() {
     console.log("Connected to MongoDB Atlas");
     console.log("Seeding Joinziie database...");
 
+    // findOneAndUpdate skips the save hook, so hash here.
+    const testPassword = await hashPassword("test123");
+
     // --------------------------------------------------
     // PARENT ACCOUNT
     // --------------------------------------------------
@@ -25,7 +29,7 @@ async function seedDatabase() {
       {
         accountType: "parent",
         email: "parent@test.com",
-        password: "test123",
+        password: testPassword,
         fullName: "Sarah Johnson",
         phone: "07700000001",
         postcode: "W12 7RQ",
@@ -69,7 +73,7 @@ async function seedDatabase() {
       {
         accountType: "young_person",
         email: "young@test.com",
-        password: "test123",
+        password: testPassword,
         fullName: "Jayden Smith",
         dateOfBirth: "2009-04-17",
         ageRange: "13-17",
@@ -104,7 +108,7 @@ async function seedDatabase() {
         accountType: "organisation",
         name: "1WAYFIT MMA",
         email: "info@1wayfitmma.co.uk",
-        password: "test123",
+        password: testPassword,
         phone: "+44 20 7946 0123",
         website: "www.1wayfitmma.co.uk",
         type: "Martial Arts",

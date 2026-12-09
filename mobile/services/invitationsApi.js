@@ -1,8 +1,15 @@
-﻿const API_BASE =
+﻿import {
+  authHeaders,
+  handleUnauthorizedResponse,
+} from "./authToken";
+
+const API_BASE =
   process.env.EXPO_PUBLIC_API_URL ||
   "https://joinziie-api.onrender.com";
 
 async function readResponse(response) {
+  handleUnauthorizedResponse(response);
+
   let data = null;
 
   try {
@@ -92,7 +99,9 @@ export async function getInvitations(options) {
       : `${API_BASE}/api/invitations`;
 
   const response =
-    await fetch(url);
+    await fetch(url, {
+      headers: authHeaders(),
+    });
 
   return readResponse(response);
 }
@@ -134,6 +143,7 @@ export async function createInvitation({
         headers: {
           "Content-Type":
             "application/json",
+          ...authHeaders(),
         },
 
         body: JSON.stringify({
@@ -170,6 +180,7 @@ export async function acceptInvitation(
         headers: {
           "Content-Type":
             "application/json",
+          ...authHeaders(),
         },
 
         body: JSON.stringify({
@@ -202,6 +213,7 @@ export async function declineInvitation(
         headers: {
           "Content-Type":
             "application/json",
+          ...authHeaders(),
         },
 
         body: JSON.stringify({
@@ -230,6 +242,7 @@ export async function cancelInvitation(
         headers: {
           "Content-Type":
             "application/json",
+          ...authHeaders(),
         },
       }
     );

@@ -1,5 +1,16 @@
-﻿const bookingsRoutes = require("./routes/bookings.routes");
-require("dotenv").config();
+﻿require("dotenv").config();
+
+const { getJwtSecret } = require("./config/jwt");
+
+// Fail fast: production must not start without JWT_SECRET.
+try {
+  getJwtSecret();
+} catch (error) {
+  console.error(`FATAL: ${error.message}`);
+  process.exit(1);
+}
+
+const bookingsRoutes = require("./routes/bookings.routes");
 
 const express = require("express");
 const cors = require("cors");
